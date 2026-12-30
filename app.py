@@ -1,5 +1,6 @@
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+import re
 import sqlite3
 
 from flask import Flask, abort, redirect, render_template_string, request, url_for
@@ -9,6 +10,7 @@ FIELDS = ["title", "course", "due", "hours", "priority"]
 CLASS_FIELDS = ["course", "kind", "day", "start_time", "end_time", "room",
                 "instructor", "first_date", "last_date", "every_weeks"]
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+PRIORITIES = ["High", "Medium", "Low"]
 KIND_COLORS = {"Lecture": "seagreen", "Tutorial": "chocolate", "Lab": "purple"}
 
 # U of T Engineering, winter 2027: https://engineering.calendar.utoronto.ca/sessional-dates
@@ -21,18 +23,19 @@ DAYS_OFF = {
 PAGE = """
 <h1>Study Planner</h1>
 <p><a href="{{ url_for('week') }}">Weekly view</a> | <a href="{{ url_for('classes') }}">Classes</a></p>
-<form method="post" action="{{ url_for('save', task_id=task.id) if task else url_for('add') }}">
+{% for e in errors %}<p style="color:crimson" role="alert">{{ e }}</p>{% endfor %}
+<form method="post" action="{{ url_for('save', task_id=task.id) if task.id else url_for('add') }}">
   <input name="title" placeholder="Task" required value="{{ task.title if task }}">
   <input name="course" placeholder="Course" value="{{ task.course if task }}">
   <input name="due" type="date" required value="{{ task.due if task }}">
   <input name="hours" type="number" min="0" step="0.5" placeholder="Hours" required value="{{ task.hours if task }}">
   <select name="priority">
-    {% for p in ["High", "Medium", "Low"] %}
+    {% for p in priorities %}
     <option {{ "selected" if p == (task.priority if task else "Medium") }}>{{ p }}</option>
     {% endfor %}
   </select>
-  <button>{{ "Save" if task else "Add" }}</button>
-  {% if task %}<a href="/">Cancel</a>{% endif %}
+  <button>{{ "Save" if task.id else "Add" }}</button>
+  {% if task.id %}<a href="/">Cancel</a>{% endif %}
 </form>
 <ul>
 {% for t in tasks %}
@@ -76,24 +79,25 @@ CLASSES_PAGE = """
 <title>Classes</title>
 <h1>Classes</h1>
 <p><a href="{{ url_for('home') }}">Task list</a> | <a href="{{ url_for('week') }}">Weekly view</a></p>
+{% for e in errors %}<p style="color:crimson" role="alert">{{ e }}</p>{% endfor %}
 <form method="post" action="{{ url_for('add_class') }}">
-  <input name="course" placeholder="Course" required>
+  <input name="course" placeholder="Course" required value="{{ form.course }}">
   <select name="kind">
-    {% for k in kinds %}<option>{{ k }}</option>{% endfor %}
+    {% for k in kinds %}<option {{ "selected" if k == form.kind }}>{{ k }}</option>{% endfor %}
   </select>
   <select name="day">
-    {% for d in days %}<option value="{{ loop.index0 }}">{{ d }}</option>{% endfor %}
+    {% for d in days %}<option value="{{ loop.index0 }}" {{ "selected" if loop.index0|string == form.day }}>{{ d }}</option>{% endfor %}
   </select>
-  <input name="start_time" type="time" aria-label="Start time" required>
-  to <input name="end_time" type="time" aria-label="End time" required>
-  <input name="room" placeholder="Room">
-  <input name="instructor" placeholder="Instructor">
+  <input name="start_time" type="time" aria-label="Start time" required value="{{ form.start_time }}">
+  to <input name="end_time" type="time" aria-label="End time" required value="{{ form.end_time }}">
+  <input name="room" placeholder="Room" value="{{ form.room }}">
+  <input name="instructor" placeholder="Instructor" value="{{ form.instructor }}">
   <br>
-  <label>From <input name="first_date" type="date" required value="{{ term_start }}"></label>
-  <label>until <input name="last_date" type="date" required value="{{ term_end }}"></label>
+  <label>From <input name="first_date" type="date" required value="{{ form.first_date }}"></label>
+  <label>until <input name="last_date" type="date" required value="{{ form.last_date }}"></label>
   <select name="every_weeks">
     <option value="1">Every week</option>
-    <option value="2">Every 2 weeks</option>
+    <option value="2" {{ "selected" if form.every_weeks == "2" }}>Every 2 weeks</option>
   </select>
   <button>Add</button>
 </form>
@@ -142,9 +146,71 @@ def class_dates(c):
     return dates
 
 
-def show(task=None):
+def read_form(fields):
+    """Copy the named fields from the submitted form, without extra spaces."""
+    return {f: request.form[f].strip() for f in fields}
+
+
+def matches(text, pattern):
+    """Check that text is a real date or time written exactly in this pattern."""
+    try:
+        return datetime.strptime(text, pattern).strftime(pattern) == text
+    except ValueError:
+        return False
+
+
+def check_task(form):
+    """Return a list of problems with a task. An empty list means it is valid."""
+    errors = []
+    if not form["title"]:
+        errors.append("Enter a task title.")
+    if not matches(form["due"], "%Y-%m-%d"):
+        errors.append("Enter a real due date.")
+    if not re.fullmatch(r"[0-9]*\.?[0-9]+", form["hours"]) or float(form["hours"]) > 200:
+        errors.append("Hours must be a number from 0 to 200.")
+    if form["priority"] not in PRIORITIES:
+        errors.append("Priority must be High, Medium or Low.")
+    return errors
+
+
+def check_class(form):
+    """Return a list of problems with a class. An empty list means it is valid."""
+    errors = []
+    if not form["course"]:
+        errors.append("Enter a course.")
+    if form["kind"] not in KIND_COLORS:
+        errors.append("Type must be Lecture, Tutorial or Lab.")
+    if form["day"] not in ["0", "1", "2", "3", "4", "5", "6"]:
+        errors.append("Choose a day of the week.")
+    if form["every_weeks"] not in ["1", "2"]:
+        errors.append("A class must repeat every week or every 2 weeks.")
+
+    start, end = form["start_time"], form["end_time"]
+    if not (matches(start, "%H:%M") and matches(end, "%H:%M")):
+        errors.append("Enter a real start and end time.")
+    elif end <= start:
+        errors.append("End time must be after the start time.")
+
+    first, last = form["first_date"], form["last_date"]
+    if not (matches(first, "%Y-%m-%d") and matches(last, "%Y-%m-%d")):
+        errors.append("Enter a real first and last date.")
+    elif last < first:
+        errors.append("The last date can't be before the first date.")
+    elif date.fromisoformat(last) - date.fromisoformat(first) > timedelta(days=366):
+        errors.append("A class can run for one year at most.")
+    return errors
+
+
+def show(task=None, errors=()):
     tasks = query("SELECT * FROM items ORDER BY done, due")
-    return render_template_string(PAGE, tasks=tasks, task=task)
+    return render_template_string(PAGE, tasks=tasks, task=task, errors=errors,
+                                  priorities=PRIORITIES)
+
+
+def show_classes(form, errors=()):
+    return render_template_string(
+        CLASSES_PAGE, classes=query("SELECT * FROM classes ORDER BY day, start_time"),
+        days=DAYS, kinds=KIND_COLORS, form=form, errors=errors)
 
 
 @app.get("/")
@@ -177,17 +243,19 @@ def events():
 
 @app.get("/classes")
 def classes():
-    return render_template_string(
-        CLASSES_PAGE, classes=query("SELECT * FROM classes ORDER BY day, start_time"),
-        days=DAYS, kinds=KIND_COLORS, term_start=TERM_START, term_end=TERM_END)
+    return show_classes({"first_date": TERM_START, "last_date": TERM_END})
 
 
 @app.post("/classes/add")
 def add_class():
+    form = read_form(CLASS_FIELDS)
+    errors = check_class(form)
+    if errors:
+        return show_classes(form, errors), 400
     query("""INSERT INTO classes(course, kind, day, start_time, end_time, room,
              instructor, first_date, last_date, every_weeks)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-          [request.form[f] for f in CLASS_FIELDS])
+          [form[f] for f in CLASS_FIELDS])
     return redirect(url_for("classes"))
 
 
@@ -199,8 +267,12 @@ def delete_class(class_id):
 
 @app.post("/add")
 def add():
+    form = read_form(FIELDS)
+    errors = check_task(form)
+    if errors:
+        return show(form, errors), 400
     query("INSERT INTO items(title, course, due, hours, priority) VALUES (?, ?, ?, ?, ?)",
-          [request.form[f] for f in FIELDS])
+          [form[f] for f in FIELDS])
     return redirect("/")
 
 
@@ -214,8 +286,14 @@ def edit(task_id):
 
 @app.post("/save/<int:task_id>")
 def save(task_id):
+    if not query("SELECT id FROM items WHERE id = ?", [task_id]):
+        abort(404)
+    form = read_form(FIELDS)
+    errors = check_task(form)
+    if errors:
+        return show({**form, "id": task_id}, errors), 400
     query("UPDATE items SET title=?, course=?, due=?, hours=?, priority=? WHERE id=?",
-          [request.form[f] for f in FIELDS] + [task_id])
+          [form[f] for f in FIELDS] + [task_id])
     return redirect("/")
 
 
