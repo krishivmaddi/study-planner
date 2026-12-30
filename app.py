@@ -1,13 +1,14 @@
 from contextlib import closing
 import sqlite3
 
-from flask import Flask, abort, redirect, render_template_string, request
+from flask import Flask, abort, redirect, render_template_string, request, url_for
 
 app = Flask(__name__)
 FIELDS = ["title", "course", "due", "hours", "priority"]
 
 PAGE = """
 <h1>Study Planner</h1>
+<p><a href="{{ url_for('week') }}">Weekly view</a></p>
 <form method="post" action="{{ url_for('save', task_id=task.id) if task else url_for('add') }}">
   <input name="title" placeholder="Task" required value="{{ task.title if task }}">
   <input name="course" placeholder="Course" value="{{ task.course if task }}">
@@ -39,6 +40,23 @@ PAGE = """
 </ul>
 """
 
+WEEK_PAGE = """
+<!doctype html>
+<title>Weekly view</title>
+<h1>Weekly view</h1>
+<p><a href="{{ url_for('home') }}">Task list</a></p>
+<div id="calendar"></div>
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.19/index.global.min.js"></script>
+<script>
+  const calendar = new FullCalendar.Calendar(document.getElementById("calendar"), {
+    initialView: "dayGridWeek",
+    height: "auto",
+    events: "{{ url_for('events') }}"
+  });
+  calendar.render();
+</script>
+"""
+
 
 def query(sql, args=()):
     """Run one SQL statement, save it, and return any rows."""
@@ -59,6 +77,22 @@ def show(task=None):
 @app.get("/")
 def home():
     return show()
+
+
+@app.get("/week")
+def week():
+    return render_template_string(WEEK_PAGE)
+
+
+@app.get("/events")
+def events():
+    """Return every task as JSON, using the field names FullCalendar expects."""
+    return [{
+        "title": f"{t['course']}: {t['title']}" if t["course"] else t["title"],
+        "start": t["due"],
+        "url": url_for("edit", task_id=t["id"]),
+        "color": "gray" if t["done"] else "royalblue",
+    } for t in query("SELECT * FROM items")]
 
 
 @app.post("/add")
