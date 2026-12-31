@@ -10,13 +10,14 @@ A web app that organizes classes, deadlines and study time, and puts them on my 
 
 ## Stack and commands
 - Python, Flask, SQLite (`planner.db`, which must stay out of Git)
-- Install: `python -m pip install flask`
+- Install: `python -m pip install -r requirements.txt`
+- Test: `python -m pytest`
 - Run: `python -m flask --app app run --debug`, then open http://127.0.0.1:5000
 
 ## Status (as of Dec 30, 2026)
-- Done: stage 0 (setup) and stage 1 (tasks have a course, due date, hours and priority, and can be added, edited, deleted and marked done).
-- In progress: stage 2. `/week` shows task deadlines on a FullCalendar page, using JSON from `/events`.
-- Next: add recurring lectures and labs to the weekly view (needs my winter timetable).
+- Done: stages 0 to 3. Tasks, recurring classes, weekly view, input checks, `.ics` export, pytest tests, and a README with screenshots.
+- Still to add: my ECE110 lab (alternating Thursdays), on the Classes page once I know its first date.
+- Next: stage 4, the auto-scheduler. Design it first.
 
 ## Stages (basic version, stages 0-3, targeted for Jan 2)
 0. Setup (done)

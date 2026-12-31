@@ -1,8 +1,12 @@
 # Study Planner
 
-A web app that turns your courses, deadlines, tests, and commitments into a prioritized weekly task list, and exports it as an `.ics` file for Google Calendar or Outlook.
+A web app that puts classes and deadlines on one weekly calendar and exports them to Google Calendar, Outlook or Apple Calendar.
 
-> **Status:** in development. See the roadmap below for what works today.
+![Weekly calendar with color-coded lectures, tutorials and labs, and deadlines along the top](docs/weekly-view.png)
+
+*The screenshots use made-up courses.*
+
+> **Status:** the basic version works on your own computer. Next is an auto-scheduler that plans study time around classes.
 
 ## Why I'm building this
 
@@ -10,65 +14,77 @@ As a first-year engineering student, I was tracking deadlines across course site
 
 ## Features
 
-**Core (v1)**
-- [ ] Add, edit, and delete tasks (title, course, due date, estimated hours)
-- [ ] Priority levels (high / medium / low)
-- [ ] Weekly view that sorts tasks by due date and priority
-- [ ] Export the week as an `.ics` calendar file
+- **Tasks:** add, edit, delete and complete tasks, each with a course, due date, estimated hours and priority. Unfinished tasks come first, sorted by due date.
+- **Classes:** add lectures, tutorials and labs that repeat every week or every two weeks. Holidays and the study break are skipped.
+- **Weekly view:** see classes by the hour, with deadlines along the top.
+- **Calendar export:** download classes and unfinished tasks as an `.ics` file.
+- **Input checks:** the server rejects invalid entries, explains the problem and keeps what you typed.
 
-**Later (only if time allows)**
-- [ ] Recurring commitments (lectures, labs, meetings)
-- [ ] Mark tasks as done and show weekly progress
-- [ ] Simple login so classmates can have their own planners
+![Task list with due dates, hours and priorities](docs/task-list.png)
+
+![Class form showing the message "End time must be after the start time"](docs/input-check.png)
 
 ## Tech stack
 
 | Part | Choice | Why |
 |------|--------|-----|
-| Backend | Python + Flask | Small, easy to read, quick to deploy |
-| Database | SQLite | No setup, fine for a project this size |
-| Frontend | HTML, CSS, a little JavaScript | Keeps the focus on the backend logic |
-| Testing | pytest | Unit tests for task logic and `.ics` output |
-| Hosting | Free tier host (decide in late December) | Gives me a live demo link |
+| Backend | Python + Flask | Small and easy to read |
+| Database | SQLite | No setup, and the data stays in one local file |
+| Calendar | FullCalendar | Handles date layouts and week navigation |
+| Export | icalendar | Follows the `.ics` format rules |
+| Testing | pytest | Quick checks after every change |
 
-## Planned structure
+## How to run
+
+You need [Python](https://www.python.org/downloads/) and [Git](https://git-scm.com/downloads). I tested these steps with Python 3.15 on Windows.
+
+```powershell
+git clone https://github.com/krishivmaddi/study-planner.git
+cd study-planner
+python -m pip install -r requirements.txt
+python -m flask --app app run
+```
+
+Then open http://127.0.0.1:5000. The app creates its database, `planner.db`, the first time you open it. The weekly view needs an internet connection to load FullCalendar.
+
+## How to test
+
+```powershell
+python -m pytest
+```
+
+Each test runs in its own temporary folder with an empty database, so testing never touches your real data.
+
+## How it works
+
+- **Repeating classes:** the database stores one row per weekly meeting. `class_dates` works out the actual dates and skips days off. The weekly view and the export both use it, so they always agree.
+- **Input checks:** browser forms can be bypassed, so the server checks every entry before saving. Without this, one invalid date could stop the whole calendar from loading.
+- **Time zones:** exported classes use Toronto time, so an 11:00 class stays at 11:00 when the clocks change in March.
+
+## Limits
+
+- Term dates and days off are set in `app.py` for University of Toronto Engineering, winter 2027.
+- There are no user accounts, so the app is meant to run on your own computer.
+- An export is a snapshot. Later changes in the planner don't reach your other calendar.
+
+## Project structure
 
 ```
 study-planner/
-├── app.py            # Flask app and routes
-├── models.py         # SQLite access / task logic
-├── ics_export.py     # .ics generation
-├── templates/        # HTML templates
-├── static/           # CSS / JS
-├── tests/            # pytest tests
-├── requirements.txt
+├── app.py              # Routes, database, input checks and page templates
+├── tests/
+│   └── test_app.py     # pytest tests
+├── docs/               # Screenshots
+├── requirements.txt    # Python packages
 └── README.md
-```
-
-## How to run (will be filled in once the app runs)
-
-```bash
-git clone https://github.com/<your-username>/study-planner.git
-cd study-planner
-python -m venv venv
-source venv/bin/activate      # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-flask run
 ```
 
 ## Roadmap
 
-- [x] Plan features and stack
-- [ ] Add / edit / delete tasks
-- [ ] Priority levels and weekly view
-- [ ] `.ics` export
-- [ ] Input validation and unit tests
-- [ ] Screenshots, deploy, and feedback from 5 classmates
-
-## What I'm learning
-
-*(Fill this in as you build: Flask routing, SQLite queries, the `.ics` format, testing, etc.)*
-
-## Feedback from users
-
-*(Add classmates' feedback here once they've tried it.)*
+- [x] Tasks with priorities and due dates
+- [x] Weekly view with repeating classes
+- [x] Input checks, tests and `.ics` export
+- [ ] Auto-scheduler: study blocks in free time, based on due date, priority and hours
+- [ ] Google Calendar sync without duplicates
+- [ ] IRONMAN training sessions planned around classes
+- [ ] Login and a live demo
