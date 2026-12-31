@@ -1,4 +1,7 @@
 """Tests for the study planner. Run from the project folder: python -m pytest"""
+from datetime import date, datetime, timedelta
+
+from icalendar import Calendar
 import pytest
 
 from app import DAYS_OFF, app, check_class, check_task, class_dates, query
@@ -191,3 +194,58 @@ def test_finished_task_is_gray_on_the_calendar(client):
     client.post("/add", data=TASK)
     client.post("/toggle/1")
     assert client.get("/events").json[0]["color"] == "gray"
+
+
+# Calendar export
+
+def exported_events(client):
+    """Download the export and read it back, the way a calendar app would."""
+    return Calendar.from_ical(client.get("/export.ics").data).walk("VEVENT")
+
+
+def test_export_downloads_as_a_calendar_file(client):
+    response = client.get("/export.ics")
+    assert response.status_code == 200
+    assert response.mimetype == "text/calendar"
+    assert "study-planner.ics" in response.headers["Content-Disposition"]
+
+
+def test_exported_deadline_lasts_all_day(client):
+    client.post("/add", data={**TASK, "title": "Essay, part 1; draft"})
+    [event] = exported_events(client)
+    assert event["summary"] == "TEST101: Essay, part 1; draft"
+    assert event["dtstart"].dt == date(2027, 1, 20)
+    assert event["dtend"].dt == date(2027, 1, 21)
+
+
+def test_finished_task_is_not_exported(client):
+    client.post("/add", data=TASK)
+    client.post("/toggle/1")
+    assert exported_events(client) == []
+
+
+def test_exported_class_stays_at_11_when_the_clocks_change(client):
+    client.post("/classes/add", data={**CLASS, "first_date": "2027-03-11",
+                                      "last_date": "2027-03-18"})
+    before, after = exported_events(client)
+    assert before["location"] == "Room 1"
+    assert before["dtstart"].dt.replace(tzinfo=None) == datetime(2027, 3, 11, 11)
+    assert after["dtstart"].dt.replace(tzinfo=None) == datetime(2027, 3, 18, 11)
+    assert before["dtstart"].dt.utcoffset() == timedelta(hours=-5)
+    assert after["dtstart"].dt.utcoffset() == timedelta(hours=-4)
+    assert before["dtend"].dt - before["dtstart"].dt == timedelta(hours=2)
+
+
+def test_export_skips_days_off_and_gives_every_event_its_own_id(client):
+    client.post("/classes/add", data=CLASS)
+    client.post("/classes/add", data={**CLASS, "day": "4"})
+    client.post("/add", data=TASK)
+    events = exported_events(client)
+    assert not {str(e["dtstart"].dt)[:10] for e in events} & DAYS_OFF
+    assert len({e["uid"] for e in events}) == len(events) == 24  # 12 Thursdays, 11 Fridays, 1 task
+
+
+def test_event_ids_stay_the_same_between_exports(client):
+    client.post("/classes/add", data=CLASS)
+    first = [e["uid"] for e in exported_events(client)]
+    assert first == [e["uid"] for e in exported_events(client)]

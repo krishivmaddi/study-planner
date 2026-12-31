@@ -1,11 +1,14 @@
 from contextlib import closing
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import re
 import sqlite3
+from zoneinfo import ZoneInfo
 
-from flask import Flask, abort, redirect, render_template_string, request, url_for
+from flask import Flask, Response, abort, redirect, render_template_string, request, url_for
+from icalendar import Calendar, Event
 
 app = Flask(__name__)
+TORONTO = ZoneInfo("America/Toronto")
 FIELDS = ["title", "course", "due", "hours", "priority"]
 CLASS_FIELDS = ["course", "kind", "day", "start_time", "end_time", "room",
                 "instructor", "first_date", "last_date", "every_weeks"]
@@ -22,7 +25,7 @@ DAYS_OFF = {
 
 PAGE = """
 <h1>Study Planner</h1>
-<p><a href="{{ url_for('week') }}">Weekly view</a> | <a href="{{ url_for('classes') }}">Classes</a></p>
+<p><a href="{{ url_for('week') }}">Weekly view</a> | <a href="{{ url_for('classes') }}">Classes</a> | <a href="{{ url_for('export') }}">Export calendar</a></p>
 {% for e in errors %}<p style="color:crimson" role="alert">{{ e }}</p>{% endfor %}
 <form method="post" action="{{ url_for('save', task_id=task.id) if task.id else url_for('add') }}">
   <input name="title" placeholder="Task" required value="{{ task.title if task }}">
@@ -59,7 +62,7 @@ WEEK_PAGE = """
 <!doctype html>
 <title>Weekly view</title>
 <h1>Weekly view</h1>
-<p><a href="{{ url_for('home') }}">Task list</a> | <a href="{{ url_for('classes') }}">Classes</a></p>
+<p><a href="{{ url_for('home') }}">Task list</a> | <a href="{{ url_for('classes') }}">Classes</a> | <a href="{{ url_for('export') }}">Export calendar</a></p>
 <div id="calendar"></div>
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.19/index.global.min.js"></script>
 <script>
@@ -239,6 +242,42 @@ def events():
         "color": KIND_COLORS.get(c["kind"], "gray"),
     } for c in query("SELECT * FROM classes") for day in class_dates(c)]
     return deadlines + meetings
+
+
+def make_event(uid, title, start, end, location=""):
+    """Build one calendar event. A plain date means all day."""
+    event = Event()
+    event.add("uid", f"{uid}@study-planner")
+    event.add("dtstamp", datetime.now(timezone.utc))
+    event.add("summary", title)
+    event.add("dtstart", start)
+    event.add("dtend", end)
+    if location:
+        event.add("location", location)
+    return event
+
+
+@app.get("/export.ics")
+def export():
+    """Download classes and unfinished tasks as a file other calendar apps can read."""
+    calendar = Calendar()
+    calendar.add("prodid", "-//Study Planner//EN")
+    calendar.add("version", "2.0")
+    for t in query("SELECT * FROM items WHERE done = 0"):
+        due = date.fromisoformat(t["due"])
+        title = f"{t['course']}: {t['title']}" if t["course"] else t["title"]
+        # An all-day event ends on the next day, because the end is not included.
+        calendar.add_component(
+            make_event(f"task-{t['id']}", title, due, due + timedelta(days=1)))
+    for c in query("SELECT * FROM classes"):
+        for day in class_dates(c):
+            start = datetime.fromisoformat(f"{day}T{c['start_time']}").replace(tzinfo=TORONTO)
+            end = datetime.fromisoformat(f"{day}T{c['end_time']}").replace(tzinfo=TORONTO)
+            calendar.add_component(make_event(
+                f"class-{c['id']}-{day}", f"{c['course']} {c['kind']}", start, end, c["room"]))
+    calendar.add_missing_timezones()
+    return Response(calendar.to_ical(), mimetype="text/calendar", headers={
+        "Content-Disposition": "attachment; filename=study-planner.ics"})
 
 
 @app.get("/classes")
