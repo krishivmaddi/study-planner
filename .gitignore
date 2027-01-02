@@ -11,6 +11,10 @@ planner.db
 # Exported calendars contain my timetable
 *.ics
 
+# Google sign-in files
+credentials.json
+token.json
+
 # Distribution / packaging
 .Python
 build/
