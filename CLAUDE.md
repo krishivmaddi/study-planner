@@ -15,9 +15,9 @@ A web app that organizes classes, deadlines and study time, and puts them on my 
 - Run: `python -m flask --app app run --debug`, then open http://127.0.0.1:5000
 
 ## Status (as of Dec 30, 2026)
-- Done: stages 0 to 3. Tasks, recurring classes, weekly view, input checks, `.ics` export, pytest tests, and a README with screenshots.
+- Done: stages 0 to 4. Tasks, recurring classes, weekly view, input checks, `.ics` export, pytest tests, README with screenshots, and the auto-scheduler (`scheduler.py`, saved study blocks, Busy times).
 - Still to add: my ECE110 lab (alternating Thursdays), on the Classes page once I know its first date.
-- Next: stage 4, the auto-scheduler. Design it first.
+- Next: stage 5, Google Calendar sync. Design it first.
 
 ## Stages (basic version, stages 0-3, targeted for Jan 2)
 0. Setup (done)

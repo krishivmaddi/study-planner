@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 from flask import Flask, Response, abort, redirect, render_template_string, request, url_for
 from icalendar import Calendar, Event
 
+from scheduler import make_plan
+
 app = Flask(__name__)
 TORONTO = ZoneInfo("America/Toronto")
 FIELDS = ["title", "course", "due", "hours", "priority"]
@@ -14,7 +16,8 @@ CLASS_FIELDS = ["course", "kind", "day", "start_time", "end_time", "room",
                 "instructor", "first_date", "last_date", "every_weeks"]
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 PRIORITIES = ["High", "Medium", "Low"]
-KIND_COLORS = {"Lecture": "seagreen", "Tutorial": "chocolate", "Lab": "purple"}
+KIND_COLORS = {"Lecture": "seagreen", "Tutorial": "chocolate", "Lab": "purple",
+               "Busy": "slategray"}
 
 # U of T Engineering, winter 2027: https://engineering.calendar.utoronto.ca/sessional-dates
 TERM_START, TERM_END = "2027-01-11", "2027-04-13"
@@ -63,7 +66,29 @@ WEEK_PAGE = """
 <title>Weekly view</title>
 <h1>Weekly view</h1>
 <p><a href="{{ url_for('home') }}">Task list</a> | <a href="{{ url_for('classes') }}">Classes</a> | <a href="{{ url_for('export') }}">Export calendar</a></p>
+<form method="post" action="{{ url_for('plan') }}">
+  <button>Make study plan</button>
+  Tick off finished blocks first. Unfinished ones are replaced.
+</form>
+{% for t in unplanned %}
+<p style="color:crimson">{{ t.name }}: {{ "%g"|format(t.hours) }} h not planned (due {{ t.due }})</p>
+{% endfor %}
 <div id="calendar"></div>
+<h2>Study blocks</h2>
+<ul>
+{% for b in blocks %}
+  <li>
+    {% if b.done %}<s>{% endif %}
+    {{ b.when }}: {{ b.name }}
+    {% if b.done %}</s>{% endif %}
+    <form method="post" action="{{ url_for('toggle_block', block_id=b.id) }}" style="display:inline">
+      <button>{{ "Undo" if b.done else "Done" }}</button>
+    </form>
+  </li>
+{% else %}
+  <li>No study blocks yet.</li>
+{% endfor %}
+</ul>
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.19/index.global.min.js"></script>
 <script>
   const calendar = new FullCalendar.Calendar(document.getElementById("calendar"), {
@@ -84,7 +109,7 @@ CLASSES_PAGE = """
 <p><a href="{{ url_for('home') }}">Task list</a> | <a href="{{ url_for('week') }}">Weekly view</a></p>
 {% for e in errors %}<p style="color:crimson" role="alert">{{ e }}</p>{% endfor %}
 <form method="post" action="{{ url_for('add_class') }}">
-  <input name="course" placeholder="Course" required value="{{ form.course }}">
+  <input name="course" placeholder="Course or activity" required value="{{ form.course }}">
   <select name="kind">
     {% for k in kinds %}<option {{ "selected" if k == form.kind }}>{{ k }}</option>{% endfor %}
   </select>
@@ -108,7 +133,8 @@ CLASSES_PAGE = """
 <ul>
 {% for c in classes %}
   <li>
-    {{ days[c.day] }} {{ c.start_time }}-{{ c.end_time }}: {{ c.course }} {{ c.kind }}
+    {{ days[c.day] }} {{ c.start_time }}-{{ c.end_time }}: {{ class_name(c) }}
+    {% if c.kind == "Busy" %}(busy){% endif %}
     {% if c.room %}in {{ c.room }}{% endif %}
     {% if c.instructor %}with {{ c.instructor }}{% endif %}
     {% if c.every_weeks == 2 %}(every 2 weeks){% endif %}
@@ -133,20 +159,71 @@ def query(sql, args=()):
                 id INTEGER PRIMARY KEY, course TEXT, kind TEXT, day INTEGER,
                 start_time TEXT, end_time TEXT, room TEXT, instructor TEXT,
                 first_date TEXT, last_date TEXT, every_weeks INTEGER)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS blocks(
+                id INTEGER PRIMARY KEY, task_id INTEGER, starts TEXT, ends TEXT,
+                done INTEGER DEFAULT 0)""")
             return db.execute(sql, args).fetchall()
 
 
+def current_time():
+    """The time now in Toronto, whatever the computer's own time zone is."""
+    return datetime.now(TORONTO).replace(tzinfo=None)
+
+
+def task_name(t):
+    return f"{t['course']}: {t['title']}" if t["course"] else t["title"]
+
+
+def class_name(c):
+    return c["course"] if c["kind"] == "Busy" else f"{c['course']} {c['kind']}"
+
+
 def class_dates(c):
-    """List the dates a class meets, as text like 2027-01-11, skipping days off."""
+    """List the dates a class meets, as text like 2027-01-11, skipping days off.
+
+    Busy times still happen on days off."""
     day = date.fromisoformat(c["first_date"])
     last = date.fromisoformat(c["last_date"])
     day += timedelta(days=(c["day"] - day.weekday()) % 7)  # move to the right weekday
     dates = []
     while day <= last:
-        if day.isoformat() not in DAYS_OFF:
+        if c["kind"] == "Busy" or day.isoformat() not in DAYS_OFF:
             dates.append(day.isoformat())
         day += timedelta(weeks=c["every_weeks"])
     return dates
+
+
+def meetings(c):
+    """List the start and end of every time a class meets."""
+    return [(datetime.fromisoformat(f"{day}T{c['start_time']}"),
+             datetime.fromisoformat(f"{day}T{c['end_time']}")) for day in class_dates(c)]
+
+
+def get_blocks():
+    """Return every study block with its task's details, in time order."""
+    rows = query("""SELECT blocks.*, items.title, items.course, items.due
+                    FROM blocks JOIN items ON items.id = blocks.task_id ORDER BY starts""")
+    blocks = []
+    for row in rows:
+        start, end = datetime.fromisoformat(row["starts"]), datetime.fromisoformat(row["ends"])
+        name = task_name(row)
+        if row["starts"][:10] == row["due"]:
+            name += " (due that day)"
+        blocks.append({"id": row["id"], "task_id": row["task_id"], "done": row["done"],
+                       "start": start, "end": end, "name": name,
+                       "when": f"{start:%a %b} {start.day}, {start:%H:%M}-{end:%H:%M}"})
+    return blocks
+
+
+def hours_left(blocks):
+    """Return unfinished tasks, with the time in these blocks taken off their hours."""
+    tasks = []
+    for t in query("SELECT * FROM items WHERE done = 0 ORDER BY due"):
+        used = sum((b["end"] - b["start"]) / timedelta(hours=1)
+                   for b in blocks if b["task_id"] == t["id"])
+        tasks.append({**dict(t), "name": task_name(t),
+                      "hours": round(max(t["hours"] - used, 0), 2)})
+    return tasks
 
 
 def read_form(fields):
@@ -180,9 +257,9 @@ def check_class(form):
     """Return a list of problems with a class. An empty list means it is valid."""
     errors = []
     if not form["course"]:
-        errors.append("Enter a course.")
+        errors.append("Enter a course or activity.")
     if form["kind"] not in KIND_COLORS:
-        errors.append("Type must be Lecture, Tutorial or Lab.")
+        errors.append("Type must be Lecture, Tutorial, Lab or Busy.")
     if form["day"] not in ["0", "1", "2", "3", "4", "5", "6"]:
         errors.append("Choose a day of the week.")
     if form["every_weeks"] not in ["1", "2"]:
@@ -213,7 +290,7 @@ def show(task=None, errors=()):
 def show_classes(form, errors=()):
     return render_template_string(
         CLASSES_PAGE, classes=query("SELECT * FROM classes ORDER BY day, start_time"),
-        days=DAYS, kinds=KIND_COLORS, form=form, errors=errors)
+        days=DAYS, kinds=KIND_COLORS, class_name=class_name, form=form, errors=errors)
 
 
 @app.get("/")
@@ -223,25 +300,55 @@ def home():
 
 @app.get("/week")
 def week():
-    return render_template_string(WEEK_PAGE)
+    now, blocks = current_time(), get_blocks()
+    # Missed blocks don't count as planned, so their hours show up here again.
+    unplanned = [t for t in hours_left([b for b in blocks if b["done"] or b["end"] > now])
+                 if t["hours"]]
+    recent = [b for b in blocks if b["start"] > now - timedelta(days=7)]
+    return render_template_string(WEEK_PAGE, unplanned=unplanned, blocks=recent)
+
+
+@app.post("/plan")
+def plan():
+    """Keep finished blocks, then replace the rest with a new plan from now on."""
+    done = [b for b in get_blocks() if b["done"]]
+    busy = [m for c in query("SELECT * FROM classes") for m in meetings(c)]
+    blocks, _ = make_plan(hours_left(done), busy, current_time(), done)
+    query("DELETE FROM blocks WHERE done = 0")
+    for b in blocks:
+        query("INSERT INTO blocks(task_id, starts, ends) VALUES (?, ?, ?)",
+              [b["task_id"], b["start"].isoformat(), b["end"].isoformat()])
+    return redirect(url_for("week"))
+
+
+@app.post("/blocks/toggle/<int:block_id>")
+def toggle_block(block_id):
+    query("UPDATE blocks SET done = 1 - done WHERE id = ?", [block_id])
+    return redirect(url_for("week"))
 
 
 @app.get("/events")
 def events():
-    """Return tasks and classes as JSON, using the field names FullCalendar expects."""
+    """Return tasks, classes and study blocks as JSON, using the field names FullCalendar expects."""
     deadlines = [{
-        "title": f"{t['course']}: {t['title']}" if t["course"] else t["title"],
+        "title": task_name(t),
         "start": t["due"],
         "url": url_for("edit", task_id=t["id"]),
         "color": "gray" if t["done"] else "royalblue",
     } for t in query("SELECT * FROM items")]
-    meetings = [{
-        "title": f"{c['course']} {c['kind']} {c['room']}".strip(),
-        "start": f"{day}T{c['start_time']}",
-        "end": f"{day}T{c['end_time']}",
+    lessons = [{
+        "title": f"{class_name(c)} {c['room']}".strip(),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
         "color": KIND_COLORS.get(c["kind"], "gray"),
-    } for c in query("SELECT * FROM classes") for day in class_dates(c)]
-    return deadlines + meetings
+    } for c in query("SELECT * FROM classes") for start, end in meetings(c)]
+    study = [{
+        "title": f"{'Done' if b['done'] else 'Study'}: {b['name']}",
+        "start": b["start"].isoformat(),
+        "end": b["end"].isoformat(),
+        "color": "gray" if b["done"] else "mediumvioletred",
+    } for b in get_blocks()]
+    return deadlines + lessons + study
 
 
 def make_event(uid, title, start, end, location=""):
@@ -259,22 +366,25 @@ def make_event(uid, title, start, end, location=""):
 
 @app.get("/export.ics")
 def export():
-    """Download classes and unfinished tasks as a file other calendar apps can read."""
+    """Download classes, unfinished tasks and coming study blocks as a calendar file."""
     calendar = Calendar()
     calendar.add("prodid", "-//Study Planner//EN")
     calendar.add("version", "2.0")
     for t in query("SELECT * FROM items WHERE done = 0"):
         due = date.fromisoformat(t["due"])
-        title = f"{t['course']}: {t['title']}" if t["course"] else t["title"]
         # An all-day event ends on the next day, because the end is not included.
         calendar.add_component(
-            make_event(f"task-{t['id']}", title, due, due + timedelta(days=1)))
-    for c in query("SELECT * FROM classes"):
-        for day in class_dates(c):
-            start = datetime.fromisoformat(f"{day}T{c['start_time']}").replace(tzinfo=TORONTO)
-            end = datetime.fromisoformat(f"{day}T{c['end_time']}").replace(tzinfo=TORONTO)
+            make_event(f"task-{t['id']}", task_name(t), due, due + timedelta(days=1)))
+    for c in query("SELECT * FROM classes WHERE kind != 'Busy'"):
+        for start, end in meetings(c):
             calendar.add_component(make_event(
-                f"class-{c['id']}-{day}", f"{c['course']} {c['kind']}", start, end, c["room"]))
+                f"class-{c['id']}-{start:%Y-%m-%d}", class_name(c),
+                start.replace(tzinfo=TORONTO), end.replace(tzinfo=TORONTO), c["room"]))
+    for b in get_blocks():
+        if not b["done"] and b["end"] > current_time():
+            calendar.add_component(make_event(
+                f"study-{b['task_id']}-{b['start']:%Y-%m-%dT%H%M}", f"Study: {b['name']}",
+                b["start"].replace(tzinfo=TORONTO), b["end"].replace(tzinfo=TORONTO)))
     calendar.add_missing_timezones()
     return Response(calendar.to_ical(), mimetype="text/calendar", headers={
         "Content-Disposition": "attachment; filename=study-planner.ics"})
@@ -339,10 +449,13 @@ def save(task_id):
 @app.post("/toggle/<int:task_id>")
 def toggle(task_id):
     query("UPDATE items SET done = 1 - done WHERE id = ?", [task_id])
+    query("""DELETE FROM blocks WHERE done = 0
+             AND task_id IN (SELECT id FROM items WHERE done = 1)""")
     return redirect("/")
 
 
 @app.post("/delete/<int:task_id>")
 def delete(task_id):
+    query("DELETE FROM blocks WHERE task_id = ?", [task_id])
     query("DELETE FROM items WHERE id = ?", [task_id])
     return redirect("/")

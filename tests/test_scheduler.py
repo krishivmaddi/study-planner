@@ -76,15 +76,27 @@ def test_no_more_than_four_hours_a_day():
     assert days == [11, 11, 11, 11, 12, 12]
 
 
-def test_work_is_finished_the_day_before_it_is_due():
-    blocks, short = make_plan([task(due="2027-01-13", hours=10)], [], MONDAY)
-    assert {b["start"].day for b in blocks} == {11, 12}
-    assert short == {1: 6}  # 2 days at 2 hours leaves 6 of the 10 hours
+@pytest.mark.parametrize("hours, days, not_planned", [
+    (4, [11, 11, 12, 12], {}),  # fits before the due date
+    (5, [11, 11, 12, 12, 13], {}),  # needs the due date as well
+    (10, [11, 11, 12, 12, 13, 13], {1: 4}),  # 3 days at 2 hours leaves 4 of the 10 hours
+])
+def test_due_date_is_only_used_when_earlier_days_are_not_enough(hours, days, not_planned):
+    blocks, short = make_plan([task(due="2027-01-13", hours=hours)], [], MONDAY)
+    assert [b["start"].day for b in blocks] == days
+    assert short == not_planned
 
 
-@pytest.mark.parametrize("due", ["2027-01-11", "2027-01-05"])
-def test_task_due_today_or_overdue_is_reported_as_not_fitting(due):
-    assert make_plan([task(due=due, hours=2)], [], MONDAY) == ([], {1: 2})
+def test_overdue_task_is_reported_as_not_fitting():
+    assert make_plan([task(due="2027-01-05", hours=2)], [], MONDAY) == ([], {1: 2})
+
+
+def test_finished_blocks_count_toward_the_daily_limits():
+    done = [{"task_id": 1, "start": at(11, hour), "end": at(11, hour + 1)} for hour in (9, 10)]
+    blocks, _ = make_plan([task(id=1, hours=1), task(id=2, hours=3)], [], MONDAY, done)
+    # Task 1 already had its 2 hours on Monday. Task 2 gets the 2 hours left that day.
+    assert [(b["task_id"], b["start"]) for b in blocks] == [
+        (2, at(11, 11)), (2, at(11, 12)), (1, at(12, 9)), (2, at(12, 10))]
 
 
 def test_weekend_hours_are_shorter():
