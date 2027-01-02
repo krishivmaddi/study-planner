@@ -6,7 +6,7 @@ A web app that puts classes and deadlines on one weekly calendar, plans study ti
 
 *The screenshots use made-up courses.*
 
-> **Status:** works on your own computer. Next is Google Calendar sync.
+> **Status:** works on your own computer. Next is planning IRONMAN training around classes.
 
 ## Why I'm building this
 
@@ -19,6 +19,7 @@ As a first-year engineering student, I was tracking deadlines across course site
 - **Weekly view:** see classes by the hour, with deadlines along the top.
 - **Study plan:** one click fills free time with study blocks. Tick off finished blocks, and a new plan reschedules only what's left. Work that doesn't fit is listed.
 - **Busy times:** block off meals, commuting or training, so no study is planned then.
+- **Google Calendar sync:** one click updates a separate Study Planner calendar, without creating duplicates.
 - **Calendar export:** download classes, unfinished tasks and coming study blocks as an `.ics` file.
 - **Input checks:** the server rejects invalid entries, explains the problem and keeps what you typed.
 
@@ -34,6 +35,7 @@ As a first-year engineering student, I was tracking deadlines across course site
 | Database | SQLite | No setup, and the data stays in one local file |
 | Calendar | FullCalendar | Handles date layouts and week navigation |
 | Export | icalendar | Follows the `.ics` format rules |
+| Sync | Google Calendar API | Official libraries for sign-in and calendar changes |
 | Testing | pytest | Quick checks after every change |
 
 ## How to run
@@ -49,19 +51,31 @@ python -m flask --app app run
 
 Then open http://127.0.0.1:5000. The app creates its database, `planner.db`, the first time you open it. The weekly view needs an internet connection to load FullCalendar.
 
+## Google Calendar sync (optional)
+
+1. In [Google Cloud](https://console.cloud.google.com/), create a project and turn on the Google Calendar API.
+2. Set up the OAuth consent screen and add yourself as a test user.
+3. Create an OAuth client of type **Desktop app** and download its file.
+4. Save the file as `.study-planner/credentials.json` in your home folder, not in this project.
+5. Sign in with `python google_calendar.py`, then click **Sync to Google Calendar** in the weekly view.
+
+While the Google project is in Testing mode, the sign-in expires after 7 days. Run step 5 again to renew it.
+
 ## How to test
 
 ```powershell
 python -m pytest
 ```
 
-Each test runs in its own temporary folder with an empty database, so testing never touches your real data.
+Each test runs in its own temporary folder with an empty database, so testing never touches your real data or your Google account.
 
 ## How it works
 
 - **Repeating classes:** the database stores one row per weekly meeting. `class_dates` works out the actual dates and skips days off. The weekly view, the study plan and the export all use it, so they always agree.
 - **Study plan:** `scheduler.py` uses a greedy algorithm. It takes the task with the earliest due date, using priority to break ties, and gives it the earliest free time. Study hours, daily limits and breaks are set at the top of the file. It doesn't use the database or web pages, so it can be tested on its own.
 - **Input checks:** browser forms can be bypassed, so the server checks every entry before saving. Without this, one invalid date could stop the whole calendar from loading.
+- **Sync without duplicates:** each Google event has a hidden label naming its planner item and a fingerprint of its details. `google_sync.py` compares these with the planner and sends only the differences, so an interrupted sync can be run again.
+- **Limited access:** the app asks Google for permission to use only the calendars it creates, so it can't read or change your main calendar.
 - **Time zones:** exported classes use Toronto time, so an 11:00 class stays at 11:00 when the clocks change in March.
 
 ## Limits
@@ -70,6 +84,7 @@ Each test runs in its own temporary folder with an empty database, so testing ne
 - Due dates have no time of day. Work planned on the due date is labelled, so you can check that it's early enough.
 - Term dates and days off are set in `app.py` for University of Toronto Engineering, winter 2027.
 - There are no user accounts, so the app is meant to run on your own computer.
+- The Google sync goes one way. Edits made in the Study Planner calendar don't come back, and may be overwritten.
 - An export is a snapshot. Later changes in the planner don't reach your other calendar.
 
 ## Project structure
@@ -78,9 +93,9 @@ Each test runs in its own temporary folder with an empty database, so testing ne
 study-planner/
 ├── app.py                  # Routes, database, input checks and page templates
 ├── scheduler.py            # Study plan logic
-├── tests/
-│   ├── test_app.py
-│   └── test_scheduler.py
+├── google_sync.py          # Works out what to change in Google Calendar
+├── google_calendar.py      # Google sign-in and calendar changes
+├── tests/                  # One test file for each of the files above
 ├── docs/                   # Screenshots
 ├── requirements.txt        # Python packages
 └── README.md
@@ -92,6 +107,6 @@ study-planner/
 - [x] Weekly view with repeating classes
 - [x] Input checks, tests and `.ics` export
 - [x] Auto-scheduler: study blocks in free time, based on due date, priority and hours
-- [ ] Google Calendar sync without duplicates
+- [x] Google Calendar sync without duplicates
 - [ ] IRONMAN training sessions planned around classes
 - [ ] Login and a live demo

@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 from flask import Flask, Response, abort, redirect, render_template_string, request, url_for
 from icalendar import Calendar, Event
 
+import google_calendar
+from google_sync import all_day_event, repeating_event, sync, timed_event
 from scheduler import make_plan
 
 app = Flask(__name__)
@@ -70,6 +72,11 @@ WEEK_PAGE = """
   <button>Make study plan</button>
   Tick off finished blocks first. Unfinished ones are replaced.
 </form>
+<form method="post" action="{{ url_for('sync_google') }}">
+  <button>Sync to Google Calendar</button>
+  Updates your separate Study Planner calendar. The first sync can take a little while.
+</form>
+{% if message %}<p role="status"><strong>{{ message }}</strong></p>{% endif %}
 {% for t in unplanned %}
 <p style="color:crimson">{{ t.name }}: {{ "%g"|format(t.hours) }} h not planned (due {{ t.due }})</p>
 {% endfor %}
@@ -298,14 +305,18 @@ def home():
     return show()
 
 
-@app.get("/week")
-def week():
+def show_week(message=""):
     now, blocks = current_time(), get_blocks()
     # Missed blocks don't count as planned, so their hours show up here again.
     unplanned = [t for t in hours_left([b for b in blocks if b["done"] or b["end"] > now])
                  if t["hours"]]
     recent = [b for b in blocks if b["start"] > now - timedelta(days=7)]
-    return render_template_string(WEEK_PAGE, unplanned=unplanned, blocks=recent)
+    return render_template_string(WEEK_PAGE, unplanned=unplanned, blocks=recent, message=message)
+
+
+@app.get("/week")
+def week():
+    return show_week()
 
 
 @app.post("/plan")
@@ -325,6 +336,38 @@ def plan():
 def toggle_block(block_id):
     query("UPDATE blocks SET done = 1 - done WHERE id = ?", [block_id])
     return redirect(url_for("week"))
+
+
+def google_events():
+    """Describe everything that should be in Google Calendar, each with a lasting key."""
+    wanted = {}
+    for t in query("SELECT * FROM items WHERE done = 0"):
+        wanted[f"task-{t['id']}"] = all_day_event(task_name(t), t["due"])
+    for c in query("SELECT * FROM classes WHERE kind != 'Busy'"):
+        times = meetings(c)
+        if times:
+            wanted[f"class-{c['id']}"] = repeating_event(
+                class_name(c), times, c["every_weeks"], c["room"])
+    for b in get_blocks():
+        title = f"{'Done' if b['done'] else 'Study'}: {b['name']}"
+        wanted[f"study-{b['task_id']}-{b['start'].isoformat()}"] = timed_event(
+            title, b["start"], b["end"])
+    return wanted
+
+
+@app.post("/sync")
+def sync_google():
+    try:
+        changes = sync(google_calendar.connect(), google_events())
+    except google_calendar.SignInNeeded:
+        return show_week("Sign in to Google first. Run this in the project folder: "
+                         "python google_calendar.py")
+    except google_calendar.CONNECTION_ERRORS as error:
+        app.logger.warning("Google Calendar sync failed: %s", error)
+        return show_week("The sync didn't finish. Check your internet connection, then sync "
+                         "again to pick up where it stopped."), 502
+    return show_week("Google Calendar is up to date. Added {added}, updated {updated}, "
+                     "deleted {deleted}.".format(**changes))
 
 
 @app.get("/events")

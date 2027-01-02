@@ -14,10 +14,12 @@ A web app that organizes classes, deadlines and study time, and puts them on my 
 - Test: `python -m pytest`
 - Run: `python -m flask --app app run --debug`, then open http://127.0.0.1:5000
 
-## Status (as of Dec 30, 2026)
+## Status (as of Jan 1, 2027)
 - Done: stages 0 to 4. Tasks, recurring classes, weekly view, input checks, `.ics` export, pytest tests, README with screenshots, and the auto-scheduler (`scheduler.py`, saved study blocks, Busy times).
 - Still to add: my ECE110 lab (alternating Thursdays), on the Classes page once I know its first date.
-- Next: stage 5, Google Calendar sync. Design it first.
+- Done: stage 5, Google Calendar sync (`google_sync.py`, `google_calendar.py`, sync button). I confirmed it with a real sync on Jan 1, 2027.
+- Google sign-in files are in `C:\Users\krish\.study-planner`, outside the project. Renew the sign-in with `python google_calendar.py`.
+- Next: stage 6, IRONMAN training. Design it first.
 
 ## Stages (basic version, stages 0-3, targeted for Jan 2)
 0. Setup (done)
