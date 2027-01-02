@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% set page = "home" %}
+{% set title = "Edit task" if task.id else "Tasks" %}
+{% block content %}
+<form class="card fields" method="post" action="{{ url_for('save', task_id=task.id) if task.id else url_for('add') }}">
+  <label>Task <input name="title" required value="{{ task.title if task }}"></label>
+  <label>Course <input name="course" value="{{ task.course if task }}"></label>
+  <label>Due <input name="due" type="date" required value="{{ task.due if task }}"></label>
+  <label>Hours <input name="hours" type="number" min="0" step="0.5" required value="{{ task.hours if task }}"></label>
+  <label>Priority
+    <select name="priority">
+      {% for p in priorities %}
+      <option {{ "selected" if p == (task.priority if task else "Medium") }}>{{ p }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button class="main">{{ "Save" if task.id else "Add task" }}</button>
+  {% if task.id %}<a class="button" href="{{ url_for('home') }}">Cancel</a>{% endif %}
+</form>
+<section class="card">
+  <ul class="rows">
+  {% for t in tasks %}
+    <li {{ "class=done" if t.done }}>
+      <div class="details">
+        <span class="name">{{ task_name(t) }}</span>
+        <span class="muted">Due {{ nice_date(t.due) }}, {{ "%g"|format(t.hours) }} h</span>
+      </div>
+      <span class="tag {{ t.priority|lower }}">{{ t.priority }}</span>
+      <form method="post" action="{{ url_for('toggle', task_id=t.id) }}">
+        <button>{{ "Undo" if t.done else "Done" }}</button>
+      </form>
+      <a class="button" href="{{ url_for('edit', task_id=t.id) }}">Edit</a>
+      <form method="post" action="{{ url_for('delete', task_id=t.id) }}">
+        <button>Delete</button>
+      </form>
+    </li>
+  {% else %}
+    <li class="muted">No tasks yet. Add your first one above.</li>
+  {% endfor %}
+  </ul>
+</section>
+{% endblock %}

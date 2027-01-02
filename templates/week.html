@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% set page = "week" %}
+{% set title = "Your week" %}
+
+{% macro block_rows(blocks, empty) %}
+<ul class="rows">
+{% for b in blocks %}
+  <li {{ "class=done" if b.done }}>
+    <div class="details">
+      <span class="name">{{ b.name }}</span>
+      <span class="muted">{{ b.when }}</span>
+    </div>
+    <form method="post" action="{{ url_for('toggle_block', block_id=b.id) }}">
+      <button>{{ "Undo" if b.done else "Done" }}</button>
+    </form>
+  </li>
+{% else %}
+  <li class="muted">{{ empty }}</li>
+{% endfor %}
+</ul>
+{% endmacro %}
+
+{% block content %}
+{% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
+{% for t in unplanned %}
+<p class="notice problem">{{ t.name }}: {{ "%g"|format(t.hours) }} h not planned (due {{ nice_date(t.due) }})</p>
+{% endfor %}
+<div class="actions">
+  <form method="post" action="{{ url_for('plan') }}">
+    <button class="main">Make study plan</button>
+    <p class="muted">Tick off finished blocks first. Unfinished ones are replaced.</p>
+  </form>
+  <form method="post" action="{{ url_for('sync_google') }}">
+    <button>Sync to Google Calendar</button>
+    <p class="muted">Updates your separate Study Planner calendar.</p>
+  </form>
+</div>
+<div class="columns">
+  <section class="card">
+    <h2>Today's study blocks</h2>
+    {{ block_rows(today, "Nothing planned for today.") }}
+  </section>
+  <section class="card">
+    <h2>Due next</h2>
+    <ul class="rows">
+    {% for t in due_next %}
+      <li>
+        <div class="details">
+          <span class="name">{{ task_name(t) }}</span>
+          <span class="muted">Due {{ nice_date(t.due) }}, {{ "%g"|format(t.hours) }} h</span>
+        </div>
+        <span class="tag {{ t.priority|lower }}">{{ t.priority }}</span>
+      </li>
+    {% else %}
+      <li class="muted">No unfinished tasks.</li>
+    {% endfor %}
+    </ul>
+  </section>
+</div>
+<section class="card"><div id="calendar"></div></section>
+<section class="card">
+  <h2>Other study blocks</h2>
+  {{ block_rows(other, "No other study blocks.") }}
+</section>
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.19/index.global.min.js"></script>
+<script>
+  // Seven columns don't fit on a phone, so small screens get the week as a list.
+  const view = () => window.innerWidth < 700 ? "listWeek" : "timeGridWeek";
+  const calendar = new FullCalendar.Calendar(document.getElementById("calendar"), {
+    initialView: view(),
+    windowResize: () => calendar.changeView(view()),
+    slotMinTime: "08:00",
+    slotMaxTime: "22:00",
+    height: "auto",
+    eventShortHeight: 35,  // half-hour blocks go on one line
+    events: "{{ url_for('events') }}"
+  });
+  calendar.render();
+</script>
+{% endblock %}

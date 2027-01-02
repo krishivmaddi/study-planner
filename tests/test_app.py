@@ -118,7 +118,7 @@ def test_bad_class_gives_the_right_message(change, message):
 def test_add_task_saves_it_and_shows_it(client):
     client.post("/add", data={**TASK, "title": "  Essay  "})
     assert query("SELECT title FROM items")[0]["title"] == "Essay"
-    assert "Essay (TEST101)" in client.get("/").text
+    assert "TEST101: Essay" in client.get("/").text
 
 
 def test_edit_task(client):
@@ -178,7 +178,7 @@ def test_bad_class_is_not_saved_and_keeps_what_was_typed(client):
 
 def test_add_and_delete_class(client):
     client.post("/classes/add", data=CLASS)
-    assert "Thursday 11:00-13:00: TEST101 Lab" in client.get("/classes").text
+    assert "11:00-13:00, Room 1" in client.get("/classes").text
     client.post("/classes/delete/1")
     assert query("SELECT * FROM classes") == []
 
@@ -188,16 +188,16 @@ def test_events_include_deadlines_and_classes(client):
     client.post("/classes/add", data={**CLASS, "last_date": "2027-01-14"})
     assert client.get("/events").json == [
         {"title": "TEST101: Essay", "start": "2027-01-20", "url": "/edit/1",
-         "color": "royalblue"},
+         "className": "deadline"},
         {"title": "TEST101 Lab Room 1", "start": "2027-01-14T11:00:00",
-         "end": "2027-01-14T13:00:00", "color": "purple"},
+         "end": "2027-01-14T13:00:00", "className": "lab"},
     ]
 
 
-def test_finished_task_is_gray_on_the_calendar(client):
+def test_finished_task_looks_finished_on_the_calendar(client):
     client.post("/add", data=TASK)
     client.post("/toggle/1")
-    assert client.get("/events").json[0]["color"] == "gray"
+    assert client.get("/events").json[0]["className"] == "finished"
 
 
 # Calendar export
@@ -282,7 +282,7 @@ def test_plan_puts_blocks_around_classes_and_busy_times(client, set_time):
     assert saved_blocks() == [(1, "2027-01-11T10:15:00", 0), (1, "2027-01-11T13:15:00", 0)]
     page = client.get("/week").text
     assert "not planned" not in page
-    assert "Mon Jan 11, 10:15-11:15: TEST101: Essay" in page
+    assert "Mon Jan 11, 10:15-11:15" in page
 
 
 def test_new_plan_keeps_finished_blocks_and_moves_missed_ones(client, set_time):

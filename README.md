@@ -2,7 +2,7 @@
 
 A web app that puts classes and deadlines on one weekly calendar, plans study time around them, and exports it all to Google Calendar, Outlook or Apple Calendar.
 
-![Weekly calendar with study blocks planned around classes and dinner, and deadlines along the top](docs/weekly-view.png)
+![Week page with today's study blocks and next deadlines above a color-coded calendar](docs/weekly-view.png)
 
 *The screenshots use made-up courses.*
 
@@ -16,7 +16,8 @@ As a first-year engineering student, I was tracking deadlines across course site
 
 - **Tasks:** add, edit, delete and complete tasks, each with a course, due date, estimated hours and priority. Unfinished tasks come first, sorted by due date.
 - **Classes:** add lectures, tutorials and labs that repeat every week or every two weeks. Holidays and the study break are skipped.
-- **Weekly view:** see classes by the hour, with deadlines along the top.
+- **Week page:** see today's study blocks and next deadlines first, then classes by the hour. On small screens, the calendar becomes a list.
+- **Light and dark mode:** follows your computer's setting.
 - **Study plan:** one click fills free time with study blocks. Tick off finished blocks, and a new plan reschedules only what's left. Work that doesn't fit is listed.
 - **Busy times:** block off meals, commuting or training, so no study is planned then.
 - **Google Calendar sync:** one click updates a separate Study Planner calendar, without creating duplicates.
@@ -75,6 +76,7 @@ Each test runs in its own temporary folder with an empty database, so testing ne
 - **Study plan:** `scheduler.py` uses a greedy algorithm. It takes the task with the earliest due date, using priority to break ties, and gives it the earliest free time. Study hours, daily limits and breaks are set at the top of the file. It doesn't use the database or web pages, so it can be tested on its own.
 - **Input checks:** browser forms can be bypassed, so the server checks every entry before saving. Without this, one invalid date could stop the whole calendar from loading.
 - **Sync without duplicates:** each Google event has a hidden label naming its planner item and a fingerprint of its details. `google_sync.py` compares these with the planner and sends only the differences, so an interrupted sync can be run again.
+- **One set of colors:** `static/style.css` names each color once, with a light and a dark value. Pages and the calendar use the names, so changing the palette means editing one list.
 - **Limited access:** the app asks Google for permission to use only the calendars it creates, so it can't read or change your main calendar.
 - **Time zones:** exported classes use Toronto time, so an 11:00 class stays at 11:00 when the clocks change in March.
 
@@ -91,11 +93,14 @@ Each test runs in its own temporary folder with an empty database, so testing ne
 
 ```
 study-planner/
-├── app.py                  # Routes, database, input checks and page templates
+├── app.py                  # Routes, database and input checks
 ├── scheduler.py            # Study plan logic
 ├── google_sync.py          # Works out what to change in Google Calendar
 ├── google_calendar.py      # Google sign-in and calendar changes
-├── tests/                  # One test file for each of the files above
+├── templates/              # HTML pages, which share base.html
+├── static/
+│   └── style.css           # Colors and layout for every page
+├── tests/                  # One test file for each Python file above
 ├── docs/                   # Screenshots
 ├── requirements.txt        # Python packages
 └── README.md

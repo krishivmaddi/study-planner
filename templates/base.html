@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} - Study Planner</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header>
+    <span class="brand">Study Planner</span>
+    <nav>
+      {% for endpoint, name in [("week", "Week"), ("home", "Tasks"), ("classes", "Classes")] %}
+      <a href="{{ url_for(endpoint) }}" {{ "aria-current=page" if endpoint == page }}>{{ name }}</a>
+      {% endfor %}
+      <a href="{{ url_for('export') }}">Export</a>
+    </nav>
+  </header>
+  <main>
+    <h1>{{ title }}</h1>
+    {% for e in errors %}<p class="notice problem" role="alert">{{ e }}</p>{% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

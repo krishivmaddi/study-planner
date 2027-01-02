@@ -4,7 +4,7 @@ import re
 import sqlite3
 from zoneinfo import ZoneInfo
 
-from flask import Flask, Response, abort, redirect, render_template_string, request, url_for
+from flask import Flask, Response, abort, redirect, render_template, request, url_for
 from icalendar import Calendar, Event
 
 import google_calendar
@@ -18,8 +18,7 @@ CLASS_FIELDS = ["course", "kind", "day", "start_time", "end_time", "room",
                 "instructor", "first_date", "last_date", "every_weeks"]
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 PRIORITIES = ["High", "Medium", "Low"]
-KIND_COLORS = {"Lecture": "seagreen", "Tutorial": "chocolate", "Lab": "purple",
-               "Busy": "slategray"}
+KINDS = ["Lecture", "Tutorial", "Lab", "Busy"]
 
 # U of T Engineering, winter 2027: https://engineering.calendar.utoronto.ca/sessional-dates
 TERM_START, TERM_END = "2027-01-11", "2027-04-13"
@@ -27,131 +26,6 @@ DAYS_OFF = {
     "2027-02-15", "2027-02-16", "2027-02-17", "2027-02-18", "2027-02-19",  # study break
     "2027-03-26",  # Good Friday
 }
-
-PAGE = """
-<h1>Study Planner</h1>
-<p><a href="{{ url_for('week') }}">Weekly view</a> | <a href="{{ url_for('classes') }}">Classes</a> | <a href="{{ url_for('export') }}">Export calendar</a></p>
-{% for e in errors %}<p style="color:crimson" role="alert">{{ e }}</p>{% endfor %}
-<form method="post" action="{{ url_for('save', task_id=task.id) if task.id else url_for('add') }}">
-  <input name="title" placeholder="Task" required value="{{ task.title if task }}">
-  <input name="course" placeholder="Course" value="{{ task.course if task }}">
-  <input name="due" type="date" required value="{{ task.due if task }}">
-  <input name="hours" type="number" min="0" step="0.5" placeholder="Hours" required value="{{ task.hours if task }}">
-  <select name="priority">
-    {% for p in priorities %}
-    <option {{ "selected" if p == (task.priority if task else "Medium") }}>{{ p }}</option>
-    {% endfor %}
-  </select>
-  <button>{{ "Save" if task.id else "Add" }}</button>
-  {% if task.id %}<a href="/">Cancel</a>{% endif %}
-</form>
-<ul>
-{% for t in tasks %}
-  <li>
-    {% if t.done %}<s>{% endif %}
-    {{ t.title }} ({{ t.course }}): due {{ t.due }}, {{ t.hours }} h, {{ t.priority }}
-    {% if t.done %}</s>{% endif %}
-    <form method="post" action="{{ url_for('toggle', task_id=t.id) }}" style="display:inline">
-      <button>{{ "Undo" if t.done else "Done" }}</button>
-    </form>
-    <a href="{{ url_for('edit', task_id=t.id) }}">Edit</a>
-    <form method="post" action="{{ url_for('delete', task_id=t.id) }}" style="display:inline">
-      <button>Delete</button>
-    </form>
-  </li>
-{% endfor %}
-</ul>
-"""
-
-WEEK_PAGE = """
-<!doctype html>
-<title>Weekly view</title>
-<h1>Weekly view</h1>
-<p><a href="{{ url_for('home') }}">Task list</a> | <a href="{{ url_for('classes') }}">Classes</a> | <a href="{{ url_for('export') }}">Export calendar</a></p>
-<form method="post" action="{{ url_for('plan') }}">
-  <button>Make study plan</button>
-  Tick off finished blocks first. Unfinished ones are replaced.
-</form>
-<form method="post" action="{{ url_for('sync_google') }}">
-  <button>Sync to Google Calendar</button>
-  Updates your separate Study Planner calendar. The first sync can take a little while.
-</form>
-{% if message %}<p role="status"><strong>{{ message }}</strong></p>{% endif %}
-{% for t in unplanned %}
-<p style="color:crimson">{{ t.name }}: {{ "%g"|format(t.hours) }} h not planned (due {{ t.due }})</p>
-{% endfor %}
-<div id="calendar"></div>
-<h2>Study blocks</h2>
-<ul>
-{% for b in blocks %}
-  <li>
-    {% if b.done %}<s>{% endif %}
-    {{ b.when }}: {{ b.name }}
-    {% if b.done %}</s>{% endif %}
-    <form method="post" action="{{ url_for('toggle_block', block_id=b.id) }}" style="display:inline">
-      <button>{{ "Undo" if b.done else "Done" }}</button>
-    </form>
-  </li>
-{% else %}
-  <li>No study blocks yet.</li>
-{% endfor %}
-</ul>
-<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.19/index.global.min.js"></script>
-<script>
-  const calendar = new FullCalendar.Calendar(document.getElementById("calendar"), {
-    initialView: "timeGridWeek",
-    slotMinTime: "08:00",
-    slotMaxTime: "22:00",
-    height: "auto",
-    events: "{{ url_for('events') }}"
-  });
-  calendar.render();
-</script>
-"""
-
-CLASSES_PAGE = """
-<!doctype html>
-<title>Classes</title>
-<h1>Classes</h1>
-<p><a href="{{ url_for('home') }}">Task list</a> | <a href="{{ url_for('week') }}">Weekly view</a></p>
-{% for e in errors %}<p style="color:crimson" role="alert">{{ e }}</p>{% endfor %}
-<form method="post" action="{{ url_for('add_class') }}">
-  <input name="course" placeholder="Course or activity" required value="{{ form.course }}">
-  <select name="kind">
-    {% for k in kinds %}<option {{ "selected" if k == form.kind }}>{{ k }}</option>{% endfor %}
-  </select>
-  <select name="day">
-    {% for d in days %}<option value="{{ loop.index0 }}" {{ "selected" if loop.index0|string == form.day }}>{{ d }}</option>{% endfor %}
-  </select>
-  <input name="start_time" type="time" aria-label="Start time" required value="{{ form.start_time }}">
-  to <input name="end_time" type="time" aria-label="End time" required value="{{ form.end_time }}">
-  <input name="room" placeholder="Room" value="{{ form.room }}">
-  <input name="instructor" placeholder="Instructor" value="{{ form.instructor }}">
-  <br>
-  <label>From <input name="first_date" type="date" required value="{{ form.first_date }}"></label>
-  <label>until <input name="last_date" type="date" required value="{{ form.last_date }}"></label>
-  <select name="every_weeks">
-    <option value="1">Every week</option>
-    <option value="2" {{ "selected" if form.every_weeks == "2" }}>Every 2 weeks</option>
-  </select>
-  <button>Add</button>
-</form>
-<p>For a class every 2 weeks, set "From" to the date of the first one.</p>
-<ul>
-{% for c in classes %}
-  <li>
-    {{ days[c.day] }} {{ c.start_time }}-{{ c.end_time }}: {{ class_name(c) }}
-    {% if c.kind == "Busy" %}(busy){% endif %}
-    {% if c.room %}in {{ c.room }}{% endif %}
-    {% if c.instructor %}with {{ c.instructor }}{% endif %}
-    {% if c.every_weeks == 2 %}(every 2 weeks){% endif %}
-    <form method="post" action="{{ url_for('delete_class', class_id=c.id) }}" style="display:inline">
-      <button>Delete</button>
-    </form>
-  </li>
-{% endfor %}
-</ul>
-"""
 
 
 def query(sql, args=()):
@@ -179,6 +53,12 @@ def current_time():
 
 def task_name(t):
     return f"{t['course']}: {t['title']}" if t["course"] else t["title"]
+
+
+def nice_date(text):
+    """Turn 2027-01-20 into Wed Jan 20."""
+    day = date.fromisoformat(text)
+    return f"{day:%a %b} {day.day}"
 
 
 def class_name(c):
@@ -218,7 +98,7 @@ def get_blocks():
             name += " (due that day)"
         blocks.append({"id": row["id"], "task_id": row["task_id"], "done": row["done"],
                        "start": start, "end": end, "name": name,
-                       "when": f"{start:%a %b} {start.day}, {start:%H:%M}-{end:%H:%M}"})
+                       "when": f"{nice_date(row['starts'][:10])}, {start:%H:%M}-{end:%H:%M}"})
     return blocks
 
 
@@ -265,7 +145,7 @@ def check_class(form):
     errors = []
     if not form["course"]:
         errors.append("Enter a course or activity.")
-    if form["kind"] not in KIND_COLORS:
+    if form["kind"] not in KINDS:
         errors.append("Type must be Lecture, Tutorial, Lab or Busy.")
     if form["day"] not in ["0", "1", "2", "3", "4", "5", "6"]:
         errors.append("Choose a day of the week.")
@@ -290,14 +170,14 @@ def check_class(form):
 
 def show(task=None, errors=()):
     tasks = query("SELECT * FROM items ORDER BY done, due")
-    return render_template_string(PAGE, tasks=tasks, task=task, errors=errors,
-                                  priorities=PRIORITIES)
+    return render_template("tasks.html", tasks=tasks, task=task, errors=errors,
+                           priorities=PRIORITIES, task_name=task_name, nice_date=nice_date)
 
 
 def show_classes(form, errors=()):
-    return render_template_string(
-        CLASSES_PAGE, classes=query("SELECT * FROM classes ORDER BY day, start_time"),
-        days=DAYS, kinds=KIND_COLORS, class_name=class_name, form=form, errors=errors)
+    return render_template(
+        "classes.html", classes=query("SELECT * FROM classes ORDER BY day, start_time"),
+        days=DAYS, kinds=KINDS, form=form, errors=errors)
 
 
 @app.get("/")
@@ -311,7 +191,12 @@ def show_week(message=""):
     unplanned = [t for t in hours_left([b for b in blocks if b["done"] or b["end"] > now])
                  if t["hours"]]
     recent = [b for b in blocks if b["start"] > now - timedelta(days=7)]
-    return render_template_string(WEEK_PAGE, unplanned=unplanned, blocks=recent, message=message)
+    return render_template(
+        "week.html", message=message, unplanned=unplanned,
+        today=[b for b in recent if b["start"].date() == now.date()],
+        other=[b for b in recent if b["start"].date() != now.date()],
+        due_next=query("SELECT * FROM items WHERE done = 0 ORDER BY due LIMIT 4"),
+        task_name=task_name, nice_date=nice_date)
 
 
 @app.get("/week")
@@ -372,24 +257,26 @@ def sync_google():
 
 @app.get("/events")
 def events():
-    """Return tasks, classes and study blocks as JSON, using the field names FullCalendar expects."""
+    """Return tasks, classes and study blocks as JSON, using FullCalendar's field names.
+
+    className picks the colors, which are set in static/style.css."""
     deadlines = [{
         "title": task_name(t),
         "start": t["due"],
         "url": url_for("edit", task_id=t["id"]),
-        "color": "gray" if t["done"] else "royalblue",
+        "className": "finished" if t["done"] else "deadline",
     } for t in query("SELECT * FROM items")]
     lessons = [{
         "title": f"{class_name(c)} {c['room']}".strip(),
         "start": start.isoformat(),
         "end": end.isoformat(),
-        "color": KIND_COLORS.get(c["kind"], "gray"),
+        "className": c["kind"].lower(),
     } for c in query("SELECT * FROM classes") for start, end in meetings(c)]
     study = [{
         "title": f"{'Done' if b['done'] else 'Study'}: {b['name']}",
         "start": b["start"].isoformat(),
         "end": b["end"].isoformat(),
-        "color": "gray" if b["done"] else "mediumvioletred",
+        "className": "finished" if b["done"] else "study",
     } for b in get_blocks()]
     return deadlines + lessons + study
 

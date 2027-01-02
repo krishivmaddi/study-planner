@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% set page = "classes" %}
+{% set title = "Classes" %}
+{% block content %}
+<form class="card" method="post" action="{{ url_for('add_class') }}">
+  <div class="fields">
+    <label>Course or activity <input name="course" required value="{{ form.course }}"></label>
+    <label>Type
+      <select name="kind">
+        {% for k in kinds %}<option {{ "selected" if k == form.kind }}>{{ k }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Day
+      <select name="day">
+        {% for d in days %}<option value="{{ loop.index0 }}" {{ "selected" if loop.index0|string == form.day }}>{{ d }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Start time <input name="start_time" type="time" required value="{{ form.start_time }}"></label>
+    <label>End time <input name="end_time" type="time" required value="{{ form.end_time }}"></label>
+    <label>Room <input name="room" value="{{ form.room }}"></label>
+    <label>Instructor <input name="instructor" value="{{ form.instructor }}"></label>
+    <label>From <input name="first_date" type="date" required value="{{ form.first_date }}"></label>
+    <label>Until <input name="last_date" type="date" required value="{{ form.last_date }}"></label>
+    <label>Repeats
+      <select name="every_weeks">
+        <option value="1">Every week</option>
+        <option value="2" {{ "selected" if form.every_weeks == "2" }}>Every 2 weeks</option>
+      </select>
+    </label>
+    <button class="main">Add class</button>
+  </div>
+  <p class="muted">For a class every 2 weeks, set "From" to the date of the first one.</p>
+</form>
+<div class="columns">
+{% for day, group in classes|groupby("day") %}
+  <section class="card">
+    <h2>{{ days[day] }}</h2>
+    <ul class="rows">
+    {% for c in group %}
+      <li>
+        <div class="details">
+          <span class="name">{{ c.course }}</span>
+          <span class="muted">{{ c.start_time }}-{{ c.end_time }}{% if c.room %}, {{ c.room }}{% endif %}{% if c.every_weeks == 2 %}, every 2 weeks{% endif %}</span>
+          {% if c.instructor %}<span class="muted">{{ c.instructor }}</span>{% endif %}
+        </div>
+        <span class="tag {{ c.kind|lower }}">{{ c.kind }}</span>
+        <form method="post" action="{{ url_for('delete_class', class_id=c.id) }}">
+          <button>Delete</button>
+        </form>
+      </li>
+    {% endfor %}
+    </ul>
+  </section>
+{% else %}
+  <p class="muted">No classes yet. Add your first one above.</p>
+{% endfor %}
+</div>
+{% endblock %}

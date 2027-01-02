@@ -18,6 +18,7 @@ A web app that organizes classes, deadlines and study time, and puts them on my 
 - Done: stages 0 to 4. Tasks, recurring classes, weekly view, input checks, `.ics` export, pytest tests, README with screenshots, and the auto-scheduler (`scheduler.py`, saved study blocks, Busy times).
 - Still to add: my ECE110 lab (alternating Thursdays), on the Classes page once I know its first date.
 - Done: stage 5, Google Calendar sync (`google_sync.py`, `google_calendar.py`, sync button). I confirmed it with a real sync on Jan 1, 2027.
+- Done: soft indigo redesign, in light and dark. Pages are in `templates/`, and all colors are named once in `static/style.css`. New pages should use them.
 - Google sign-in files are in `C:\Users\krish\.study-planner`, outside the project. Renew the sign-in with `python google_calendar.py`.
 - Next: stage 6, IRONMAN training. Design it first.
 
